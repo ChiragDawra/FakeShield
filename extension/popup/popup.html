@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>FakeShield</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="popup-container">
+    <header class="popup-header">
+      <div class="popup-logo">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none">
+          <path d="M12 2L3 7v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V7l-9-5z" fill="url(#pg)"/>
+          <defs><linearGradient id="pg" x1="3" y1="2" x2="21" y2="22">
+            <stop offset="0%" stop-color="#6366f1"/><stop offset="100%" stop-color="#06b6d4"/>
+          </linearGradient></defs>
+        </svg>
+        <div>
+          <h1>FakeShield</h1>
+          <p class="popup-tagline">Deepfake &amp; Misinfo Detection</p>
+        </div>
+      </div>
+    </header>
+    <section class="popup-status"><div class="status-dot" id="status-dot"></div><span id="status-text">Checking…</span></section>
+    <section class="popup-instructions">
+      <h2>How to Use</h2>
+      <div class="instruction-item"><span>🖼️</span><p>Right-click image → <strong>Verify Image</strong></p></div>
+      <div class="instruction-item"><span>📝</span><p>Select text → right-click → <strong>Verify Text</strong></p></div>
+      <div class="instruction-item"><span>⚡</span><p>Results overlay appears in &lt;2s</p></div>
+    </section>
+    <section class="popup-stats">
+      <div class="stat-item"><span class="stat-value" id="stat-total">0</span><span class="stat-label">Checks</span></div>
+      <div class="stat-item"><span class="stat-value" id="stat-fake">0</span><span class="stat-label">Flagged</span></div>
+      <div class="stat-item"><span class="stat-value" id="stat-real">0</span><span class="stat-label">Verified</span></div>
+    </section>
+    <footer class="popup-footer"><span>v1.0.0</span><span>Powered by AI</span></footer>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

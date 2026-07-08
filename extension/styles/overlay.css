@@ -1,0 +1,276 @@
+/* FakeShield — Injected Overlay Styles
+   Glassmorphism card with slide-in/out animations. */
+
+/* ── Base Overlay ──────────────────────────────────────────────── */
+.fakeshield-overlay {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  z-index: 2147483647;
+  font-family: 'Segoe UI', Inter, -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #e2e8f0;
+  pointer-events: auto;
+}
+
+/* ── Card ──────────────────────────────────────────────────────── */
+.fakeshield-card {
+  width: 360px;
+  background: rgba(15, 23, 42, 0.85);
+  backdrop-filter: blur(20px) saturate(1.8);
+  -webkit-backdrop-filter: blur(20px) saturate(1.8);
+  border: 1px solid rgba(99, 102, 241, 0.25);
+  border-radius: 16px;
+  box-shadow:
+    0 25px 50px -12px rgba(0, 0, 0, 0.6),
+    0 0 0 1px rgba(99, 102, 241, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  overflow: hidden;
+}
+
+.fakeshield-error-card {
+  border-color: rgba(239, 68, 68, 0.35);
+}
+
+/* ── Header ────────────────────────────────────────────────────── */
+.fakeshield-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  background: rgba(99, 102, 241, 0.08);
+  border-bottom: 1px solid rgba(99, 102, 241, 0.15);
+}
+
+.fakeshield-logo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  font-size: 15px;
+  background: linear-gradient(135deg, #818cf8, #06b6d4);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+.fakeshield-close {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #94a3b8;
+  font-size: 20px;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s ease;
+  line-height: 1;
+}
+
+.fakeshield-close:hover {
+  background: rgba(239, 68, 68, 0.2);
+  color: #f87171;
+  border-color: rgba(239, 68, 68, 0.3);
+}
+
+/* ── Body ──────────────────────────────────────────────────────── */
+.fakeshield-body {
+  padding: 18px;
+}
+
+/* ── Loading State ─────────────────────────────────────────────── */
+.fakeshield-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 30px 18px;
+}
+
+.fakeshield-loading p {
+  margin: 0;
+  color: #94a3b8;
+  font-size: 13px;
+}
+
+.fakeshield-spinner {
+  width: 36px;
+  height: 36px;
+  border: 3px solid rgba(99, 102, 241, 0.15);
+  border-top-color: #818cf8;
+  border-radius: 50%;
+  animation: fakeshield-spin 0.8s linear infinite;
+}
+
+@keyframes fakeshield-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* ── Verdict Badge ─────────────────────────────────────────────── */
+.fakeshield-verdict {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  margin-bottom: 14px;
+  font-weight: 600;
+  font-size: 16px;
+}
+
+.fakeshield-verdict.fakeshield-real {
+  background: rgba(34, 197, 94, 0.12);
+  border: 1px solid rgba(34, 197, 94, 0.25);
+  color: #4ade80;
+}
+
+.fakeshield-verdict.fakeshield-suspicious {
+  background: rgba(250, 204, 21, 0.12);
+  border: 1px solid rgba(250, 204, 21, 0.25);
+  color: #fbbf24;
+}
+
+.fakeshield-verdict.fakeshield-fake {
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.25);
+  color: #f87171;
+}
+
+.fakeshield-verdict-icon {
+  font-size: 22px;
+}
+
+.fakeshield-badge {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-weight: 500;
+  margin-left: auto;
+}
+
+.fakeshield-badge-cached {
+  background: rgba(6, 182, 212, 0.15);
+  color: #22d3ee;
+  border: 1px solid rgba(6, 182, 212, 0.25);
+}
+
+/* ── Confidence Bar ────────────────────────────────────────────── */
+.fakeshield-confidence {
+  margin-bottom: 16px;
+}
+
+.fakeshield-confidence-bar {
+  height: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 3px;
+  overflow: hidden;
+  margin-bottom: 6px;
+}
+
+.fakeshield-confidence-fill {
+  height: 100%;
+  border-radius: 3px;
+  transition: width 0.8s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.fakeshield-confidence-fill.fakeshield-real {
+  background: linear-gradient(90deg, #22c55e, #4ade80);
+}
+
+.fakeshield-confidence-fill.fakeshield-suspicious {
+  background: linear-gradient(90deg, #eab308, #fbbf24);
+}
+
+.fakeshield-confidence-fill.fakeshield-fake {
+  background: linear-gradient(90deg, #dc2626, #f87171);
+}
+
+.fakeshield-confidence-value {
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+/* ── Reasons List ──────────────────────────────────────────────── */
+.fakeshield-reasons {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+}
+
+.fakeshield-reasons-title {
+  margin: 0 0 8px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #64748b;
+  font-weight: 600;
+}
+
+.fakeshield-reasons ul {
+  margin: 0;
+  padding: 0 0 0 18px;
+}
+
+.fakeshield-reasons li {
+  font-size: 13px;
+  color: #cbd5e1;
+  margin-bottom: 4px;
+  line-height: 1.5;
+}
+
+.fakeshield-reasons li:last-child {
+  margin-bottom: 0;
+}
+
+/* ── Meta Footer ───────────────────────────────────────────────── */
+.fakeshield-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #475569;
+}
+
+/* ── Error ──────────────────────────────────────────────────────── */
+.fakeshield-error-msg {
+  margin: 0;
+  color: #fca5a5;
+  text-align: center;
+  padding: 8px 0;
+}
+
+/* ── Animations ────────────────────────────────────────────────── */
+.fakeshield-slide-in {
+  animation: fakeshield-slideIn 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.fakeshield-slide-out {
+  animation: fakeshield-slideOut 0.3s cubic-bezier(0.55, 0, 1, 0.45) forwards;
+}
+
+@keyframes fakeshield-slideIn {
+  from {
+    opacity: 0;
+    transform: translateX(100%) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes fakeshield-slideOut {
+  from {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(100%) scale(0.95);
+  }
+}

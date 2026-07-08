@@ -1,0 +1,45 @@
+services:
+  # ── FastAPI Backend ──────────────────────────────────────────────
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: fakeshield-api
+    ports:
+      - "8000:8000"
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - CACHE_TTL_SECONDS=86400
+      - SPACY_MODEL=en_core_web_sm
+      - DEBUG=false
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - fakeshield-net
+    restart: unless-stopped
+
+  # ── Redis Cache ─────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: fakeshield-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - fakeshield-net
+    restart: unless-stopped
+
+networks:
+  fakeshield-net:
+    driver: bridge
+
+volumes:
+  redis-data:
