@@ -9,7 +9,7 @@
     "activeTab"
   ],
   "host_permissions": [
-    "http://localhost:8000/*",
+    "https://fakeshield-6m5j.onrender.com",
     "https://*/*",
     "http://*/*"
   ],
