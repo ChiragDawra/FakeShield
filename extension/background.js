@@ -1,7 +1,7 @@
 // FakeShield — Background Service Worker (MV3)
 // Handles context menu creation and API dispatch to FastAPI backend.
 
-const API_BASE = "http://localhost:8000";
+const API_BASE = "https://fakeshield-6m5j.onrender.com";
 
 // ── Context Menu Setup ──────────────────────────────────────────────
 chrome.runtime.onInstalled.addListener(() => {
