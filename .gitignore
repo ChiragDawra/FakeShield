@@ -1,0 +1,17 @@
+# Signing keys and packed builds: never commit these
+*.pem
+*.crx
+*.key
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# Env
+.env
+
+# OS
+.DS_Store
