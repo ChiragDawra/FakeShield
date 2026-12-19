@@ -63,10 +63,18 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 
 // ── API Dispatch: Image ─────────────────────────────────────────────
 async function verifyImage(imageUrl) {
+  // data: URLs are sent inline; blob: URLs only exist inside the page,
+  // so the backend could never download them.
+  if (imageUrl.startsWith("blob:")) {
+    throw new Error("This image only exists inside the page and can't be checked. Try saving it first.");
+  }
+  const body = imageUrl.startsWith("data:")
+    ? { image_base64: imageUrl }
+    : { image_url: imageUrl };
   const response = await fetch(`${API_BASE}/v1/verify/image`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ image_url: imageUrl }),
+    body: JSON.stringify(body),
   });
 
   if (!response.ok) {

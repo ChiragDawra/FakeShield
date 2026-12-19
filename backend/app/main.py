@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import get_settings
 from app.models.schemas import HealthResponse
 from app.services.cache import init_redis, close_redis, is_redis_healthy
+from app.services import text_pipeline
 from app.services.text_pipeline import load_spacy_model
 from app.routers import image, text
 
@@ -48,17 +49,17 @@ settings = get_settings()
 app = FastAPI(
     title=settings.app_name,
     version=settings.app_version,
-    description="High-performance deepfake & misinformation detection API.",
+    description="Explainable deepfake & misinformation detection API.",
     lifespan=lifespan,
 )
 
 # ── CORS ──────────────────────────────────────────────────────────────
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Permissive for dev; lock down in production
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origin_regex=settings.cors_origin_regex,
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
 )
 
 # ── Routers ───────────────────────────────────────────────────────────
@@ -75,4 +76,6 @@ async def health_check():
         status="ok" if redis_ok else "degraded",
         version=settings.app_version,
         redis_connected=redis_ok,
+        factcheck_enabled=bool(settings.factcheck_api_key),
+        spacy_loaded=text_pipeline._nlp is not None,
     )

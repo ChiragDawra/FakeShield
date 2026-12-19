@@ -77,7 +77,7 @@
   // ── Result Display ──────────────────────────────────────────────────
   function showResult(data) {
     const overlay = createOverlay();
-    const verdict = getVerdict(data.confidence);
+    const verdict = getVerdict(data.verdict, data.confidence);
     const cachedBadge = data.cached
       ? `<span class="fakeshield-badge fakeshield-badge-cached">⚡ Cached</span>`
       : "";
@@ -111,7 +111,7 @@
               <div class="fakeshield-confidence-fill ${verdict.class}" 
                    style="width: ${Math.round(data.confidence * 100)}%"></div>
             </div>
-            <span class="fakeshield-confidence-value">${Math.round(data.confidence * 100)}% confidence</span>
+            <span class="fakeshield-confidence-value">${Math.round(data.confidence * 100)}% authenticity score</span>
           </div>
           <div class="fakeshield-reasons">
             <p class="fakeshield-reasons-title">Analysis</p>
@@ -120,8 +120,8 @@
             </ul>
           </div>
           <div class="fakeshield-meta">
-            <span>⏱ ${data.processing_time_ms}ms</span>
-            <span>Type: ${escapeHtml(data.verdict)}</span>
+            <span>⏱ ${Number(data.processing_time_ms) || 0}ms</span>
+            <span>Verdict: ${escapeHtml(String(data.verdict))}</span>
           </div>
         </div>
       </div>
@@ -160,14 +160,15 @@
   }
 
   // ── Verdict Classification ──────────────────────────────────────────
-  function getVerdict(confidence) {
-    if (confidence >= 0.75) {
-      return { label: "Likely Real", icon: "✅", class: "fakeshield-real" };
-    } else if (confidence >= 0.4) {
-      return { label: "Suspicious", icon: "⚠️", class: "fakeshield-suspicious" };
-    } else {
-      return { label: "Likely Fake", icon: "🚨", class: "fakeshield-fake" };
-    }
+  function getVerdict(verdict, confidence) {
+    const key = verdict || (confidence >= 0.7 ? "real" : confidence >= 0.5 ? "inconclusive" : confidence >= 0.3 ? "suspicious" : "fake");
+    const map = {
+      real: { label: "Likely Genuine", icon: "✅", class: "fakeshield-real" },
+      inconclusive: { label: "No Clear Signs Either Way", icon: "🔍", class: "fakeshield-suspicious" },
+      suspicious: { label: "Suspicious", icon: "⚠️", class: "fakeshield-suspicious" },
+      fake: { label: "Likely Fake", icon: "🚨", class: "fakeshield-fake" },
+    };
+    return map[key] || map.inconclusive;
   }
 
   // ── Utilities ───────────────────────────────────────────────────────
