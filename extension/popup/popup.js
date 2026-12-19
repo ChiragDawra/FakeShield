@@ -17,8 +17,8 @@ document.addEventListener("DOMContentLoaded", () => {
   // Load stats from history
   chrome.storage.local.get("history", ({ history = [] }) => {
     document.getElementById("stat-total").textContent = history.length;
-    const fake = history.filter((h) => h.confidence < 0.4).length;
-    const real = history.filter((h) => h.confidence >= 0.75).length;
+    const fake = history.filter((h) => h.verdict === "fake" || h.verdict === "suspicious").length;
+    const real = history.filter((h) => h.verdict === "real").length;
     document.getElementById("stat-fake").textContent = fake;
     document.getElementById("stat-real").textContent = real;
   });
