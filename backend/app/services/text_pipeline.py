@@ -1,37 +1,80 @@
-"""FakeShield Backend — Text Analysis Pipeline (spaCy NER + Mock Fact-Check).
+"""FakeShield Backend — Text Credibility Pipeline.
 
-Uses spaCy for Named Entity Recognition and a mock knowledge graph
-lookup to cross-reference claims against known facts.
+Scores a passage for signs of misinformation with explainable, deterministic
+checks, and (optionally) real fact-checks:
+
+1. Known debunked claims: a curated list of widely fact-checked falsehoods.
+2. Fact-check lookup (optional): Google Fact Check Tools API, when
+   FACTCHECK_API_KEY is set. Published ratings from fact-checkers such as
+   PolitiFact or AFP move the score and are cited by name.
+3. Writing style: sensational phrases, ALL-CAPS shouting, stacked
+   exclamation marks, urgency ("share before it's deleted").
+4. Sourcing: links, "according to", named organisations (spaCy NER when the
+   model is installed), quotes and specific figures.
+
+The result is a *credibility score* (1.0 = reads as credible, 0.0 = reads as
+misinformation) with a reason for every check that moved it. The same text
+always gets the same score.
 """
 
+from __future__ import annotations
+
 import asyncio
-import hashlib
 import logging
-import random
+import re
 from typing import Optional
+
+import httpx
+
+from app.config import get_settings
 
 logger = logging.getLogger(__name__)
 
-# Module-level spaCy model reference
-_nlp = None
+PIPELINE_VERSION = "text-2"
 
-# Mock knowledge graph of known false claims (simplified)
-KNOWN_FALSE_CLAIMS = {
-    "5g": "5G technology has been repeatedly debunked as a cause of health issues by WHO.",
-    "flat earth": "Earth's spherical shape is confirmed by extensive scientific evidence.",
-    "microchip": "No credible evidence supports claims of microchips in vaccines.",
-    "election stolen": "Claims of widespread election fraud have been rejected by courts.",
-    "climate hoax": "97% of climate scientists agree on human-caused climate change.",
-    "ivermectin covid": "FDA has not authorized ivermectin for treating COVID-19.",
-    "moon landing fake": "Moon landings are supported by extensive physical evidence.",
+_nlp = None  # spaCy model, loaded at startup if available
+
+# Widely fact-checked false claims: regex → short correction.
+KNOWN_FALSE_CLAIMS: dict[str, str] = {
+    r"\b5g\b.*\b(covid\w*|corona\w*|virus\w*|cancer|kills?|causes?|spread\w*)\b|\b(covid\w*|corona\w*|virus\w*)\b.*\b5g\b":
+        "WHO and national health agencies have found no link between 5G and COVID-19 or other illness.",
+    r"\bflat earth\b|\bearth is flat\b":
+        "Earth's roughly spherical shape is confirmed by satellite imagery, physics and navigation.",
+    r"\bmicro ?chips?\b.*\bvaccines?\b|\bvaccines?\b.*\bmicro ?chips?\b":
+        "No vaccine contains a microchip; the ingredients are published and independently tested.",
+    r"\bvaccines?\b.*\bcause[sd]?\b.*\bautism\b":
+        "Large studies covering millions of children find no link between vaccines and autism.",
+    r"\bclimate change\b.*\b(hoax|scam|fake)\b|\bclimate hoax\b":
+        "The scientific consensus, including NASA and the IPCC, is that recent warming is real and human-caused.",
+    r"\bmoon landings?\b.*\b(fake|faked|staged|hoax)\b":
+        "The Apollo landings are backed by returned samples, retroreflectors and independent tracking.",
+    r"\bchemtrails?\b":
+        "Contrails are condensed water vapour; studies find no evidence of a secret spraying programme.",
+    r"\bdrink(ing)?\b.*\bbleach\b|\bbleach\b.*\b(cure|kills? (the )?virus)\b":
+        "Health agencies warn that drinking bleach is dangerous and cures nothing.",
 }
+_COMPILED_CLAIMS = [(re.compile(p, re.IGNORECASE | re.DOTALL), c) for p, c in KNOWN_FALSE_CLAIMS.items()]
 
-SUSPICIOUS_PATTERNS = [
-    "breaking:", "exposed:", "they don't want you to know",
-    "mainstream media won't report", "share before deleted",
-    "100% proven", "scientists baffled", "miracle cure",
-    "this changes everything", "shocking truth",
-]
+SENSATIONAL_PHRASES = (
+    "breaking:", "exposed:", "they don't want you to know", "what they don't want you to know",
+    "mainstream media won't", "media won't tell you", "share before", "before it's deleted",
+    "before it gets deleted", "100% proven", "scientists baffled", "doctors hate", "miracle cure",
+    "this changes everything", "shocking truth", "wake up", "you won't believe", "banned video",
+    "the truth about", "cover-up", "cover up", "secret cure", "big pharma",
+)
+
+_SOURCE_PATTERNS = (
+    re.compile(r"https?://\S+", re.IGNORECASE),
+    re.compile(r"\baccording to\b", re.IGNORECASE),
+    re.compile(r"\b(study|report|survey|paper)\b.{0,40}\b(published|released|found)\b", re.IGNORECASE),
+    re.compile(r"\b(said|told|stated|announced)\b", re.IGNORECASE),
+    re.compile(r"[\"“][^\"”]{12,}[\"”]"),
+)
+
+# Fact-checker verdict words, roughly from most to least false.
+_FALSE_RATINGS = ("false", "fake", "pants on fire", "incorrect", "fabricated", "hoax", "baseless", "no evidence", "wrong", "debunked")
+_MIXED_RATINGS = ("misleading", "mostly false", "half true", "mixed", "partly false", "missing context", "exaggerated", "unproven", "satire")
+_TRUE_RATINGS = ("true", "correct", "accurate", "mostly true")
 
 
 def load_spacy_model(model_name: str = "en_core_web_sm"):
@@ -39,95 +82,130 @@ def load_spacy_model(model_name: str = "en_core_web_sm"):
     global _nlp
     try:
         import spacy
+
         _nlp = spacy.load(model_name)
         logger.info("spaCy model loaded: %s", model_name)
     except (ImportError, OSError) as e:
-        logger.warning("spaCy model '%s' not available: %s. Using fallback.", model_name, e)
+        logger.warning("spaCy model '%s' not available: %s. Using regex fallback.", model_name, e)
         _nlp = None
 
 
 async def analyze_text(text: str) -> dict:
-    """Run NER extraction and mock fact-check on text content.
-
-    Runs entity extraction and claim verification in parallel
-    via asyncio.gather().
+    """Score a passage for credibility.
 
     Returns:
-        dict with keys: confidence (float), reasons (list[str]),
-                        entities (list), claims_checked (int)
+        dict with keys: confidence (credibility score, 0–1), reasons
+        (list[str]), entities (list), claims_checked (int), signals (dict).
     """
-    # Run NER and fact-check concurrently
-    ner_result, factcheck_result = await asyncio.gather(
-        _extract_entities(text),
-        _check_claims(text),
-    )
+    loop = asyncio.get_running_loop()
+    entities = await loop.run_in_executor(None, _run_ner, text)
+    style = analyze_style(text, entities)
+    claims = check_known_claims(text)
+    factcheck = await lookup_fact_checks(text)
 
-    # Combine scores (weighted average)
-    ner_score = ner_result.get("credibility_score", 0.5)
-    fact_score = factcheck_result.get("score", 0.5)
-    confidence = round(0.4 * ner_score + 0.6 * fact_score, 4)
+    score = style["score"]
+    reasons = list(claims["reasons"]) + list(factcheck["reasons"]) + list(style["reasons"])
 
-    reasons = []
-    reasons.extend(ner_result.get("reasons", []))
-    reasons.extend(factcheck_result.get("reasons", []))
+    if claims["matches"]:
+        score = min(score, 0.25) - 0.08 * (len(claims["matches"]) - 1)
+    if factcheck["verdict"] == "false":
+        score = min(score, 0.15)
+    elif factcheck["verdict"] == "mixed":
+        score = min(score, 0.45)
+    elif factcheck["verdict"] == "true" and not claims["matches"]:
+        score = max(score, 0.8)
 
+    score = round(max(0.02, min(0.98, score)), 4)
     return {
-        "confidence": confidence,
+        "confidence": score,
         "reasons": reasons,
-        "entities": ner_result.get("entities", []),
-        "claims_checked": factcheck_result.get("claims_checked", 0),
+        "entities": entities,
+        "claims_checked": len(claims["matches"]) + factcheck["reviews_found"],
+        "signals": {
+            "pipeline": PIPELINE_VERSION,
+            "style": style["signals"],
+            "known_claims": len(claims["matches"]),
+            "factcheck": factcheck["verdict"],
+            "factcheck_enabled": factcheck["enabled"],
+        },
     }
 
 
-async def _extract_entities(text: str) -> dict:
-    """Extract named entities using spaCy and assess source credibility."""
-    # Run spaCy in executor to avoid blocking event loop
-    loop = asyncio.get_event_loop()
-    entities = await loop.run_in_executor(None, _run_ner, text)
+# ── Known claims ──────────────────────────────────────────────────────
 
-    reasons = []
-    credibility = 0.7  # Base credibility
+def check_known_claims(text: str) -> dict:
+    matches = [correction for pattern, correction in _COMPILED_CLAIMS if pattern.search(text)]
+    return {
+        "matches": matches,
+        "reasons": [f"Matches a widely debunked claim. {c}" for c in matches],
+    }
 
-    if entities:
-        entity_summary = ", ".join(
-            f"{e['text']} ({e['label']})" for e in entities[:5]
-        )
-        reasons.append(f"Named entities identified: {entity_summary}.")
 
-        # Check for organization/source citations
-        orgs = [e for e in entities if e["label"] in ("ORG", "GPE")]
-        if orgs:
-            reasons.append(f"Source references found: {len(orgs)} organizations/locations cited.")
-            credibility += 0.1
-        else:
-            reasons.append("No authoritative source citations detected.")
-            credibility -= 0.15
-    else:
-        reasons.append("No named entities detected — limited factual grounding.")
-        credibility -= 0.2
+# ── Style and sourcing ────────────────────────────────────────────────
 
-    # Check for suspicious language patterns
-    text_lower = text.lower()
-    suspicious_hits = [p for p in SUSPICIOUS_PATTERNS if p in text_lower]
-    if suspicious_hits:
-        reasons.append(
-            f"Sensationalist language detected: {len(suspicious_hits)} trigger patterns."
-        )
-        credibility -= 0.15 * len(suspicious_hits)
+def analyze_style(text: str, entities: Optional[list[dict]] = None) -> dict:
+    """Deterministic writing-style and sourcing checks."""
+    entities = entities or []
+    lower = text.lower()
+    reasons: list[str] = []
+    score = 0.6
 
-    credibility = max(0.0, min(1.0, credibility))
+    sensational = [p for p in SENSATIONAL_PHRASES if p in lower]
+    if sensational:
+        score -= min(0.12 * len(sensational), 0.36)
+        quoted = ", ".join(f'"{p.rstrip(":")}"' for p in sensational[:3])
+        reasons.append(f"Sensational or urgent phrasing: {quoted}.")
+
+    letters = [c for c in text if c.isalpha()]
+    caps_ratio = (sum(c.isupper() for c in letters) / len(letters)) if letters else 0.0
+    if len(letters) >= 40 and caps_ratio > 0.35:
+        score -= 0.12
+        reasons.append(f"{round(caps_ratio * 100)}% of letters are capitals, a shouting style common in viral hoaxes.")
+
+    exclaims = text.count("!")
+    if exclaims >= 3 or "!!" in text:
+        score -= 0.08
+        reasons.append(f"{exclaims} exclamation marks, which credible reporting rarely uses.")
+
+    source_hits = sum(1 for p in _SOURCE_PATTERNS if p.search(text))
+    orgs = [e for e in entities if e.get("label") in ("ORG", "GPE", "PERSON")]
+    has_figures = bool(re.search(r"\b\d+(\.\d+)?\s?(%|percent|million|billion|crore|lakh)\b", lower))
+
+    if source_hits >= 2 or (source_hits and orgs):
+        score += 0.15
+        reasons.append("Cites sources or attributes statements (links, quotes, \"according to\").")
+    elif source_hits == 1:
+        score += 0.07
+        reasons.append("Contains some attribution, but little detail about where the claims come from.")
+    elif len(text) > 120:
+        score -= 0.1
+        reasons.append("Makes claims without citing any source or attributing them to anyone.")
+
+    if orgs:
+        names = ", ".join(dict.fromkeys(e["text"] for e in orgs))
+        reasons.append(f"Named people, organisations or places: {names[:120]}.")
+    if has_figures and source_hits:
+        score += 0.03
+
+    if not reasons:
+        reasons.append("No warning signs in the wording, but style alone cannot confirm the facts.")
 
     return {
-        "entities": entities,
-        "credibility_score": round(credibility, 4),
+        "score": score,
         "reasons": reasons,
+        "signals": {
+            "sensational_phrases": len(sensational),
+            "caps_ratio": round(caps_ratio, 3),
+            "exclamations": exclaims,
+            "source_signals": source_hits,
+            "named_entities": len(entities),
+        },
     }
 
 
 def _run_ner(text: str) -> list[dict]:
-    """Synchronous spaCy NER extraction."""
+    """Synchronous spaCy NER extraction (empty list when spaCy is absent)."""
     if _nlp is None:
-        # Fallback: return empty if spaCy not loaded
         return []
     doc = _nlp(text)
     return [
@@ -136,48 +214,66 @@ def _run_ner(text: str) -> list[dict]:
     ]
 
 
-async def _check_claims(text: str) -> dict:
-    """Mock fact-check against knowledge graph.
+# ── Google Fact Check Tools API (optional) ────────────────────────────
 
-    In production, this would query external APIs (ClaimBuster,
-    Google Fact Check Tools API, etc.).
-    """
-    # Simulate API latency
-    await asyncio.sleep(random.uniform(0.03, 0.15))
+FACTCHECK_URL = "https://factchecktools.googleapis.com/v1alpha1/claims:search"
 
-    text_lower = text.lower()
-    reasons = []
-    claims_checked = 0
-    score = 0.7  # Base score
 
-    # Check against known false claims
-    for keyword, debunk in KNOWN_FALSE_CLAIMS.items():
-        if keyword in text_lower:
-            claims_checked += 1
-            score -= 0.25
-            reasons.append(f"Known misinformation pattern detected: {debunk}")
+def classify_rating(rating: str) -> str:
+    r = rating.lower()
+    if any(w in r for w in _MIXED_RATINGS):
+        return "mixed"
+    if any(w in r for w in _FALSE_RATINGS):
+        return "false"
+    if any(w in r for w in _TRUE_RATINGS):
+        return "true"
+    return "unknown"
 
-    if claims_checked == 0:
-        # Deterministic fallback based on content hash
-        sig = int(hashlib.md5(text.encode()).hexdigest()[:8], 16)
-        rng = random.Random(sig)
-        score = rng.uniform(0.45, 0.92)
-        claims_checked = rng.randint(1, 4)
 
-        if score >= 0.75:
-            reasons.append("No matching entries in misinformation knowledge graph.")
-            reasons.append(f"Cross-referenced {claims_checked} claims — no flags raised.")
-        elif score >= 0.4:
-            reasons.append("Partial matches found in misinformation databases.")
-            reasons.append("Claims could not be fully verified against trusted sources.")
+def _query_from_text(text: str) -> str:
+    first = re.split(r"(?<=[.!?])\s+", text.strip(), maxsplit=1)[0]
+    words = re.findall(r"[\w'-]+", first)
+    return " ".join(words[:18])
+
+
+async def lookup_fact_checks(text: str, client: Optional[httpx.AsyncClient] = None) -> dict:
+    """Search published fact-checks for the passage's main claim."""
+    settings = get_settings()
+    empty = {"verdict": None, "reasons": [], "reviews_found": 0, "enabled": bool(settings.factcheck_api_key)}
+    if not settings.factcheck_api_key:
+        return empty
+
+    query = _query_from_text(text)
+    if len(query) < 8:
+        return empty
+
+    params = {"query": query, "key": settings.factcheck_api_key, "languageCode": "en", "pageSize": 5}
+    try:
+        if client is None:
+            async with httpx.AsyncClient(timeout=4.0) as c:
+                resp = await c.get(FACTCHECK_URL, params=params)
         else:
-            reasons.append("Multiple claims match known misinformation patterns.")
-            reasons.append("Content structure resembles coordinated disinformation campaigns.")
+            resp = await client.get(FACTCHECK_URL, params=params)
+        resp.raise_for_status()
+        data = resp.json()
+    except (httpx.HTTPError, ValueError) as e:
+        logger.warning("Fact-check lookup failed (non-fatal): %s", e)
+        return empty
 
-    score = max(0.0, min(1.0, score))
+    reviews = []
+    for claim in data.get("claims", []):
+        for review in claim.get("claimReview", []):
+            rating = review.get("textualRating", "")
+            publisher = (review.get("publisher") or {}).get("name") or "A fact-checker"
+            reviews.append((classify_rating(rating), rating, publisher))
 
-    return {
-        "score": round(score, 4),
-        "claims_checked": claims_checked,
-        "reasons": reasons,
-    }
+    if not reviews:
+        return {**empty, "reasons": ["No published fact-checks found for this claim."]}
+
+    counts = {k: sum(1 for r in reviews if r[0] == k) for k in ("false", "mixed", "true")}
+    verdict = max(counts, key=counts.get) if any(counts.values()) else None
+    top = next((r for r in reviews if r[0] == verdict), reviews[0])
+    reason = f'{top[2]} rated a matching claim "{top[1]}".'
+    if len(reviews) > 1:
+        reason += f" {len(reviews)} related fact-checks found."
+    return {"verdict": verdict, "reasons": [reason], "reviews_found": len(reviews), "enabled": True}
